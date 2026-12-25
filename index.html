@@ -39,18 +39,29 @@ button{background:var(--accent);color:var(--on);cursor:pointer}
 const $=id=>document.getElementById(id);
 let mood='calm',quiet=0,keep=[],on=false,state='idle',rec=null,sample=null,history=[],turn=0;
 const ready=Promise.resolve(),player=new Audio();
-const getKey=()=>{try{return localStorage.getItem('gkey')||''}catch(e){return''}};
-let apiKey=getKey();
-function askKey(){const k=prompt('Paste your Gemini API key. It is saved only in this browser.',apiKey);if(k!==null){apiKey=k.trim();try{localStorage.setItem('gkey',apiKey)}catch(e){}}}
-async function gemini(model,body){
-const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':apiKey},body:JSON.stringify(body)});
-const j=await r.json();if(!r.ok)throw new Error(j.error?j.error.message:'Error '+r.status);return j.candidates[0].content.parts}
-sample=async msgs=>{const contents=msgs.map(m=>({role:m.role==='user'?'user':'model',parts:[{text:m.content}]}));
-return{text:(await gemini('gemini-3.5-flash-lite',{contents})).map(p=>p.text||'').join('')}};
+const load=k=>{try{return localStorage.getItem(k)||''}catch(e){return''}},save=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+let gkey=load('gkey'),apiKey=load('ckey')||gkey,model=load('model');
+const who=k=>/^(AIza|AQ\.)/.test(k)?'gemini':k.startsWith('gsk_')?'groq':k.startsWith('sk-or-')?'openrouter':k.startsWith('sk-ant-')?'anthropic':k.startsWith('sk-')?'openai':'';
+const defaults={gemini:'gemini-3.5-flash-lite',groq:'openai/gpt-oss-20b',openrouter:'openrouter/free',anthropic:'claude-haiku-5-5',openai:''};
+function askKey(){
+const k=prompt('Paste a Gemini, Groq, OpenRouter, OpenAI or Anthropic key. It is saved only in this browser.','');if(!k)return;
+const w=who(k.trim());if(!w)return alert('This key type is not supported.');
+const m=prompt('Model name'+(w==='openai'?' (required, copy it from your OpenAI account)':' (leave as is if unsure)'),defaults[w]);if(!m)return;
+apiKey=k.trim();model=m.trim();save('ckey',apiKey);save('model',model);if(w==='gemini'){gkey=apiKey;save('gkey',gkey)}}
+async function post(url,headers,body){
+const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body)});
+const j=await r.json();if(!r.ok)throw new Error(j.error&&j.error.message||'Error '+r.status);return j}
+async function gemini(m,body,key){return(await post('https://generativelanguage.googleapis.com/v1beta/models/'+m+':generateContent',{'x-goog-api-key':key},body)).candidates[0].content.parts}
+sample=async msgs=>{const w=who(apiKey),m=model||defaults[w];let text;
+if(w==='gemini'){const contents=msgs.map(x=>({role:x.role==='user'?'user':'model',parts:[{text:x.content}]}));text=(await gemini(m,{contents},apiKey)).map(p=>p.text||'').join('')}
+else if(w==='anthropic'){const j=await post('https://api.anthropic.com/v1/messages',{'x-api-key':apiKey,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},{model:m,max_tokens:500,messages:msgs});text=j.content.map(c=>c.text||'').join('')}
+else{const base={groq:'https://api.groq.com/openai/v1',openrouter:'https://openrouter.ai/api/v1',openai:'https://api.openai.com/v1'}[w];const j=await post(base+'/chat/completions',{Authorization:'Bearer '+apiKey},{model:m,messages:msgs});text=j.choices[0].message.content}
+return{text}};
 async function voiceOut(t,id){
+if(!gkey)return speak(t,id);
 const m=t.match(/\[(\w+)\]/),e=m&&m[1]||'calm';
 try{
-const parts=await gemini('gemini-3.8-flash-lite-tts',{contents:[{role:'user',parts:[{text:t.replace(/\[\w+\]|[*#_`]/g,'').trim(),speech_metadata:{style:'cute, youthful anime heroine, '+e}}]}],generationConfig:{responseModalities:['AUDIO'],speechConfig:{voiceConfig:{voice:'Leda'}}}});
+const parts=await gemini('gemini-3.8-flash-lite-tts',{contents:[{role:'user',parts:[{text:t.replace(/\[\w+\]|[*#_`]/g,'').trim(),speech_metadata:{style:'cute, youthful anime heroine, '+e}}]}],generationConfig:{responseModalities:['AUDIO'],speechConfig:{voiceConfig:{voice:'Leda'}}}},gkey);
 if(id!==turn)return;
 player.src='data:audio/wav;base64,'+parts[0].inlineData.data;
 player.onended=()=>{if(id!==turn)return;mood='calm';on?listen():set('idle')};
@@ -100,7 +111,7 @@ msgs[0]={role:'user',content:'You are a cheerful AI voice assistant shown as an 
 const r=await sample(msgs,{cache:false});
 if(id!==turn)return;
 history.push({role:'user',content:text||'(quiet)'},{role:'assistant',content:r.text});await voiceOut(r.text,id);
-}catch(e){if(id===turn)stop('Gemini error: '+(e&&e.message||e))}
+}catch(e){if(id===turn)stop('API error: '+(e&&e.message||e))}
 }
 $('mode').addEventListener('change',()=>{history=[];window.dispatchEvent(new Event('yan'))});
 function unlock(){player.src='data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQIAAAAAAA==';player.play().catch(()=>{});if(window.speechSynthesis)speechSynthesis.speak(new SpeechSynthesisUtterance(''))}
